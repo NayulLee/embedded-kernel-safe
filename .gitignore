@@ -1,0 +1,28 @@
+# 커널 모듈 빌드 부산물
+*.o
+*.ko
+*.mod
+*.mod.c
+*.mod.o
+*.o.cmd
+*.ko.cmd
+.*.cmd
+modules.order
+Module.symvers
+.tmp_versions/
+.kunit/
+
+# 유저 공간 빌드 바이너리
+test_buzzer
+main_app
+*.out
+
+# SQLite 데이터베이스 파일
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# System / IDE
+.vscode/
+.DS_Store
