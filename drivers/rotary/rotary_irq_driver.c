@@ -4,7 +4,9 @@
  */
 #include <linux/module.h>
 #include <linux/io.h>
-#include <linux/gpio.h>
+#include <linux/of.h>
+#include <linux/irqdomain.h>
+#include <linux/irq.h>
 #include <linux/interrupt.h>
 #include <linux/kfifo.h>
 #include <linux/ktime.h>
@@ -25,6 +27,7 @@ static struct device *dev;
 /* LEVEL0은 GPIO 0~31의 현재 전압 상태를 읽는 오프셋이고,
  * PULL0은 핀별 풀업·풀다운 설정 레지스터 묶음의 시작 오프셋이다. */
 #define GPIO_BASE_ADDR 0xFE200000
+#define GPIO_INTC_NAME "brcm,bcm2711-gpio"
 #define LEVEL0 0x34
 #define PULL0 0xe4
 #define CLK 17
@@ -172,7 +175,6 @@ static const struct file_operations rotary_fops = {
 	.release = rotary_release,
 	.read = rotary_read,
 	.poll = rotary_poll,
-	.llseek = no_llseek,
 };
 
 /* 한 레지스터를 여러 핀이 공유한다. mask를 shift만큼 옮겨 해당 핀의
@@ -196,6 +198,11 @@ static void restore_gpio(void)
 /* 모듈 초기화 */
 static int __init rotary_init(void)
 {
+	struct device_node *gpio_node;
+	struct irq_fwspec pin_irq = {
+		.param_count = 2,
+		.param = { 0, IRQ_TYPE_EDGE_BOTH },
+	};
 	int i, err;
 	u32 levels;
 
@@ -215,18 +222,35 @@ static int __init rotary_init(void)
 	levels = readl(regs + LEVEL0);
 	previous = phase(levels);
 	pressed = !(levels & BIT(SW));
+	/* 강의 예제와 같은 컨트롤러를 찾는다. 뱅크 IRQ는 커널이 처리하고,
+	 * 여기서는 컨트롤러의 두 셀(BCM 핀 번호, 에지 종류)로 핀별 IRQ를 얻는다. */
+	gpio_node = of_find_compatible_node(NULL, NULL, GPIO_INTC_NAME);
+	if (!gpio_node) {
+		pr_err("%s: GPIO controller %s not found\n", DEVICE_NAME, GPIO_INTC_NAME);
+		restore_gpio();
+		return -ENODEV;
+	}
+	pin_irq.fwnode = of_fwnode_handle(gpio_node);
 	for (i = 0; i < ARRAY_SIZE(pins); i++) {
-		irqs[i] = gpio_to_irq(pins[i]);
-		if (irqs[i] < 0) {
-			err = irqs[i];
-			goto unwind;
+		pin_irq.param[0] = pins[i];
+		irqs[i] = irq_create_fwspec_mapping(&pin_irq);
+		if (!irqs[i]) {
+			pr_err("%s: failed to map BCM%u to IRQ\n", DEVICE_NAME, pins[i]);
+			err = -ENXIO;
+			break;
 		}
 		err = request_irq(irqs[i], pins[i] == SW ? button_irq : rotation_irq,
 				  IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING,
 				  "vault_rotary", &irqs[i]);
-		if (err)
-			goto unwind;
+		if (err) {
+			pr_err("%s: request_irq BCM%u IRQ%d failed: %d\n",
+			       DEVICE_NAME, pins[i], irqs[i], err);
+			break;
+		}
 	}
+	of_node_put(gpio_node);
+	if (i < ARRAY_SIZE(pins))
+		goto unwind;
 	/* 세 핀의 인터럽트 등록이 끝나면 주 번호를 할당받고 /dev/rotary_encoder를 만든다. */
 	major = register_chrdev(0, DEVICE_NAME, &rotary_fops);
 	if (major < 0) {
