@@ -1,17 +1,21 @@
-# test_buzzer.c를 빌드하기 위한 Makefile
+# 부저 부품 단독 테스트용 Makefile
 CROSS_COMPILE ?= aarch64-linux-gnu-
 
 CC := $(CROSS_COMPILE)gcc
-CFLAGS = -Wall
+CFLAGS = -Wall -I../../include
 LDFLAGS = -static
 
-all: test_buzzer
+TARGET = test_buzzer
+SRC = test_buzzer.c
+OBJ = $(SRC:.c=.o)
 
-test_buzzer: test_buzzer.o
-	$(CC) $(LDFLAGS) -o test_buzzer test_buzzer.o
+all: $(TARGET)
 
-test_buzzer.o: test_buzzer.c
-	$(CC) $(CFLAGS) -o test_buzzer.o -c test_buzzer.c
+$(TARGET): $(OBJ)
+	$(CC) $(LDFLAGS) -o $(TARGET) $(OBJ)
+
+%.o: %.c
+	$(CC) $(CFLAGS) -o $@ -c $<
 
 clean:
-	rm -f test_buzzer.o test_buzzer
+	rm -f $(OBJ) $(TARGET)
