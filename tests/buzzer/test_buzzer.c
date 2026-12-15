@@ -1,4 +1,4 @@
-/* 금고 시스템에서 사용할 3가지 핵심 부저 시나리오(단발 클릭음, 성공음, 3회실패 비상사이렌 점검 */
+/* 금고 시스템에서 사용할 3가지 핵심 부저 시나리오(단발 클릭음, 성공음, 3회실패 비상사이렌 점검) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <fcntl.h>
@@ -32,7 +32,7 @@ int main(void)
      * 시나리오 1: 로터리 인코더 버튼/회전 입력 시 단발 클릭음 (50ms)
      * ------------------------------------------------------------- */
     printf("[Test 1] Rotary Encoder Click Sound (50ms pulse)...\n");
-    pattern_ms = 50; 
+    pattern_ms = 50;
     if (ioctl(fd, BUZZER_SET_PATTERN, &pattern_ms) < 0) {
         perror("[ERROR] ioctl BUZZER_SET_PATTERN failed");
         close(fd);
@@ -48,15 +48,15 @@ int main(void)
      * 시나리오 2: 비밀번호 맞았을 때 성공 음 (삐-빅 패턴)
      * ------------------------------------------------------------- */
     printf("[Test 2] Password Success Melodic Sound...\n");
-    
+
     // 첫 번째 '삐' (100ms)
     pattern_ms = 100;
     ioctl(fd, BUZZER_SET_PATTERN, &pattern_ms);
     usleep(120000);
     ioctl(fd, BUZZER_STOP, NULL);
-    
+
     usleep(80000); // 80ms 쉼
-    
+
     // 두 번째 '빅' (150ms)
     pattern_ms = 150;
     ioctl(fd, BUZZER_SET_PATTERN, &pattern_ms);
@@ -72,7 +72,7 @@ int main(void)
     printf("[Test 3] 3-Fail Emergency Siren (200ms toggle for 3 seconds)...\n");
     pattern_ms = 200; // 200ms마다 On/Off 반전 (비상 경보 패턴)
     ioctl(fd, BUZZER_SET_PATTERN, &pattern_ms);
-    
+
     /* 부저가 비동기 hrtimer로 울리는 동안 유저 프로세스는 멈추지 않고 3초간 대기 */
     sleep(3);
 

@@ -11,7 +11,7 @@
 #include <linux/uaccess.h>
 #include <linux/version.h>
 
-#include "lcd_ioctl.h"
+#include "../../include/lcd_ioctl.h" // 헤더 경로 수정
 
 #define DEVICE_NAME "lcd"
 #define GPIO_BASE_ADDR 0xFE200000

@@ -2,6 +2,7 @@
 /* Raspberry Pi 4의 GPIO 설정과 입력값은 레지스터를 직접 읽고 써서 다룬다.
  * 인터럽트 등록 시에는 BCM 핀 번호를 리눅스 IRQ 번호로 변환한다.
  */
+#include "../../include/rotary_event.h" // 헤더 경로 수정
 #include <linux/module.h>
 #include <linux/io.h>
 #include <linux/gpio.h>
@@ -14,7 +15,6 @@
 #include <linux/poll.h>
 #include <linux/uaccess.h>
 #include <linux/workqueue.h>
-#include "rotary_event.h"
 
 /* 문자 장치 이름, 주 번호, 장치 클래스와 장치 객체 */
 #define DEVICE_NAME "rotary_encoder"

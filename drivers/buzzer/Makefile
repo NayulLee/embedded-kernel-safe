@@ -1,12 +1,16 @@
+# 커널 모듈 빌드를 위한 Makefile
+ARCH ?= arm64
+CROSS_COMPILE ?= aarch64-linux-gnu-
+
+CC := $(CROSS_COMPILE)gcc
+LD := $(CROSS_COMPILE)ld
+KDIR := /home/ubuntu/linux
+PWD := $(CURDIR)
+
 obj-m += buzzer_hrtimer_driver.o
 
-KDIR := /lib/modules/$(shell uname -r)/build
-PWD := $(shell pwd)
-
 all:
-	make -C $(KDIR) M=$(PWD) modules
-	gcc -o test_buzzer test_buzzer.c
+	make ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE) -C $(KDIR) M=$(PWD) modules
 
 clean:
-	make -C $(KDIR) M=$(PWD) clean
-	rm -f test_buzzer
+	make ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE) -C $(KDIR) M=$(PWD) clean

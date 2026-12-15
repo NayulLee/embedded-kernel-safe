@@ -1,8 +1,8 @@
+#include "../../include/rotary_event.h" // 헤더 경로 수정
 #include <stdio.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
-#include "rotary_event.h"
 
 int main(void)
 {
