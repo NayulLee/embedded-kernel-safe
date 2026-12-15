@@ -1,10 +1,13 @@
-ifneq ($(KERNELRELEASE),)
+CC := $(CROSS_COMPILE)gcc
+LD := $(CROSS_COMPILE)ld
+
+KDIR := /home/start/linux
+PWD := $(CURDIR)
+
 obj-m += rotary_irq_driver.o
-else
-KDIR ?= /home/start/linux
-.PHONY: all clean
+
 all:
-	$(MAKE) -C "$(KDIR)" M="$(CURDIR)" modules
+	make -C $(KDIR) M=$(PWD) modules
+
 clean:
-	$(MAKE) -C "$(KDIR)" M="$(CURDIR)" clean
-endif
+	make -C $(KDIR) M=$(PWD) clean
