@@ -19,6 +19,6 @@
 
 /* 3. LCD 제어용 규약 (ioctl 대신 write 문자열 사용 시) */
 #define LCD_LINE_LEN     16
-#define LCD_BUF_SIZE     33  /* 16자 * 2줄 + 개행/널문자 */
+#define LCD_BUF_SIZE     34  /* 16자 * 2줄 + 개행/널문자 */
 
 #endif /* COMMON_SAFE_H */
