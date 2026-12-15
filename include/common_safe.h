@@ -8,10 +8,10 @@
 #include "rotary_event.h"
 #include "lcd_ioctl.h"
 
-/* 1. 디바이스 노드 경로 통일 (팀원 간 하드코딩 방지) */
-#define DEV_ROTARY_PATH  "/dev/safe_rotary"
+/* 1. 디바이스 노드 경로 통일 (실제 드라이버 DEVICE_NAME과 일치) */
+#define DEV_ROTARY_PATH  "/dev/rotary_encoder"
 #define DEV_LCD_PATH     "/dev/safe_lcd"
-#define DEV_BUZZER_PATH  "/dev/safe_buzzer"
+#define DEV_BUZZER_PATH  "/dev/buzzer_dev"
 
 /* 2. 금고 시스템 공통 상수 */
 #define PASSWORD_MAX_LEN 4

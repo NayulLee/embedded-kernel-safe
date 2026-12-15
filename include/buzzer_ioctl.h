@@ -5,7 +5,6 @@
 
 /* 디바이스 드라이버 이름 및 노드 경로 */
 #define BUZZER_DEVICE_NAME        "buzzer_dev"
-#define BUZZER_DEV_PATH           "/dev/buzzer_dev"
 
 /* ioctl 매직 넘버 및 커맨드 정의 */
 #define BUZZER_MAGIC              'b'
