@@ -6,22 +6,18 @@
 #include <linux/ktime.h>
 #include <linux/uaccess.h>
 #include <linux/spinlock.h>
-#include <linux/version.h>  /* LINUX_VERSION_CODE 및 KERNEL_VERSION 정의 필수 */
+#include <linux/version.h>
+#include "buzzer_ioctl.h" // 공통 헤더 포함
 #include <linux/io.h>       /* ioremap, iounmap 사용을 위해 추가 */
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Nayul");
 MODULE_DESCRIPTION("Raspberry Pi 4B Active Buzzer hrtimer Driver (ioremap)");
 
-#define DEVICE_NAME "buzzer_dev"
 #define BUZZER_GPIO_PIN 18
 
 /* Raspberry Pi 4B (BCM2711) GPIO 물리 베이스 주소 (강의자료 9, 14페이지 기준) */
 #define GPIO_BASE_ADDR 0xFE200000
-
-#define BUZZER_MAGIC 'b'
-#define BUZZER_SET_PATTERN _IOW(BUZZER_MAGIC, 1, int)
-#define BUZZER_STOP        _IO(BUZZER_MAGIC, 2)
 
 /* GPIO 레지스터 커널 가상 주소 포인터 */
 static volatile uint32_t *gpfsel1 = NULL;
@@ -115,7 +111,7 @@ static int __init buzzer_init(void)
 {
     spin_lock_init(&buzzer_lock);
 
-    major_num = register_chrdev(0, DEVICE_NAME, &fops);
+    major_num = register_chrdev(0, BUZZER_DEVICE_NAME, &fops);
     if (major_num < 0) {
         pr_err("[Buzzer] Major number allocation failed\n");
         return major_num;
@@ -126,12 +122,13 @@ static int __init buzzer_init(void)
     gpset0  = (volatile uint32_t *)ioremap(GPIO_BASE_ADDR + 0x1C, 4);
     gpclr0  = (volatile uint32_t *)ioremap(GPIO_BASE_ADDR + 0x28, 4);
 
+    // ioremap 실패 예외 처리
     if (!gpfsel1 || !gpset0 || !gpclr0) {
         pr_err("[Buzzer] ioremap failed\n");
         if (gpfsel1) iounmap(gpfsel1);
         if (gpset0)  iounmap(gpset0);
         if (gpclr0)  iounmap(gpclr0);
-        unregister_chrdev(major_num, DEVICE_NAME);
+        unregister_chrdev(major_num, BUZZER_DEVICE_NAME);
         return -ENOMEM;
     }
 
@@ -166,7 +163,7 @@ static void __exit buzzer_exit(void)
     if (gpset0)  iounmap(gpset0);
     if (gpclr0)  iounmap(gpclr0);
 
-    unregister_chrdev(major_num, DEVICE_NAME);
+    unregister_chrdev(major_num, BUZZER_DEVICE_NAME);
     pr_info("[Buzzer] Driver unloaded\n");
 }
 
