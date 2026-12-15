@@ -1,14 +1,14 @@
-#ifndef BUZZER_IOCTL_H
-#define BUZZER_IOCTL_H
+#ifndef LCD_IOCTL_H
+#define LCD_IOCTL_H
 
 #include <linux/ioctl.h>
 
-#define BUZZER_MAGIC 0xBE
+#define LCD_MAGIC 0xBD
 
-#define BUZZER_CLICK   _IO(BUZZER_MAGIC, 0)
-#define BUZZER_SUCCESS _IO(BUZZER_MAGIC, 1)
-#define BUZZER_FAIL    _IO(BUZZER_MAGIC, 2)
-#define BUZZER_ALARM   _IO(BUZZER_MAGIC, 3)
-#define BUZZER_OFF     _IO(BUZZER_MAGIC, 4)
+#define LCD_CLEAR _IO(LCD_MAGIC, 0)
+
+#define LCD_CH_LOCK   '\x01'
+#define LCD_CH_UNLOCK '\x02'
+#define LCD_CH_DOT    '\x03'
 
 #endif

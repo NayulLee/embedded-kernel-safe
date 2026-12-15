@@ -6,7 +6,7 @@
 /*  개별 인터페이스 헤더 통합 */
 #include "buzzer_ioctl.h"
 #include "rotary_event.h"
-/* #include "lcd_ioctl.h"  <-- LCD 담당 팀원 헤더 확정 시 주석 해제 */
+#include "lcd_ioctl.h"
 
 /* 1. 디바이스 노드 경로 통일 (팀원 간 하드코딩 방지) */
 #define DEV_ROTARY_PATH  "/dev/safe_rotary"
