@@ -9,6 +9,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "storage.h"
 #include "common_safe.h" /* 3개 드라이버의 경로, ioctl 명령어, 상수를 한 번에 포함 */
 
 #ifndef PASSWORD_STEPS
@@ -114,6 +115,8 @@ static void play_fail_sound(int buzzer_fd)
  * ========================================================================= */
 int main(void)
 {
+    int result = EXIT_FAILURE;
+    int configured = 0;
     int rotary_fd = -1;
     int lcd_fd = -1;
     int buzzer_fd = -1;
@@ -156,6 +159,24 @@ int main(void)
     ioctl(buzzer_fd, BUZZER_STOP, 0);
     ioctl(lcd_fd, LCD_CLEAR, 0);
 
+    /* 저장된 비밀번호가 있으면 재부팅해도 잠금 상태로 시작한다. */
+    configured = storage_open(saved_pw, &fail_count);
+    if (configured < 0)
+        goto storage_error;
+    if (configured) {
+        if (storage_log("SYSTEM_START", fail_count) < 0)
+            goto storage_error;
+        state = STATE_LOCKED;
+        /* 차단 중 재시작하면 경보와 입력 차단을 처음부터 다시 적용한다. */
+        if (fail_count >= MAX_FAIL_COUNT) {
+            int period = BUZZER_PERIOD_ALARM_MS;
+            alarm_start_time = time(NULL);
+            siren_running = 1;
+            ioctl(buzzer_fd, BUZZER_SET_PATTERN, &period);
+            state = STATE_ALARM;
+        }
+    }
+
     /* poll() 감시 대상에 로터리 인코더 파일 디스크립터 등록 */
     pfd.fd = rotary_fd;
     pfd.events = POLLIN;
@@ -172,7 +193,7 @@ int main(void)
             if (errno == EINTR)
                 continue;
             perror("[ERROR] poll failed");
-            break;
+            goto cleanup;
         }
 
         /* -----------------------------------------------------------------
@@ -218,6 +239,11 @@ int main(void)
         case STATE_SETUP:
             if (step >= PASSWORD_STEPS) {
                 /* 3단계 비밀번호 모두 확정 -> 저장 후 잠금 상태로 전환 */
+                if (storage_save(input_pw, 0) < 0 ||
+                    storage_log(configured ? "PASSWORD_CHANGE" : "PASSWORD_SET", 0) < 0 ||
+                    (configured && storage_log("LOCK", 0) < 0))
+                    goto storage_error;
+                configured = 1;
                 memcpy(saved_pw, input_pw, sizeof(saved_pw));
                 memset(input_pw, 0, sizeof(input_pw));
                 step = 0;
@@ -253,6 +279,9 @@ int main(void)
                     step = 0;
                     fail_count = 0;
 
+                    if (storage_save(saved_pw, 0) < 0 ||
+                        storage_log("UNLOCK", 0) < 0)
+                        goto storage_error;
                     play_success_sound(buzzer_fd);
                     state = STATE_UNLOCKED;
                 } else {
@@ -260,10 +289,15 @@ int main(void)
                     memset(input_pw, 0, sizeof(input_pw));
                     step = 0;
                     fail_count++;
+                    if (storage_save(saved_pw, fail_count) < 0 ||
+                        storage_log("AUTH_FAIL", fail_count) < 0)
+                        goto storage_error;
 
                     if (fail_count >= MAX_FAIL_COUNT) {
                         /* 3회 연속 오류 -> 비상 경보(STATE_ALARM) 진입 및 200ms 사이렌 시작 */
                         int alarm_period = BUZZER_PERIOD_ALARM_MS;
+                        if (storage_log("ALARM", fail_count) < 0)
+                            goto storage_error;
                         alarm_start_time = time(NULL);
                         siren_running = 1;
                         ioctl(buzzer_fd, BUZZER_SET_PATTERN, &alarm_period);
@@ -292,6 +326,8 @@ int main(void)
             if (has_event) {
                 if (last_action == ROTARY_CW) {
                     /* 시계 방향 회전 -> 즉시 다시 잠금 */
+                    if (storage_log("LOCK", 0) < 0)
+                        goto storage_error;
                     memset(input_pw, 0, sizeof(input_pw));
                     step = 0;
                     state = STATE_LOCKED;
@@ -316,6 +352,8 @@ int main(void)
 
             /* 2) 총 10초 경과 시 오류 횟수 초기화 후 잠금 대기 상태로 자동 복귀 */
             if (elapsed >= 10) {
+                if (storage_save(saved_pw, 0) < 0)
+                    goto storage_error;
                 fail_count = 0;
                 memset(input_pw, 0, sizeof(input_pw));
                 step = 0;
@@ -331,19 +369,28 @@ int main(void)
         } /* end of switch (state) */
     }
 
+    result = EXIT_SUCCESS;
+    goto cleanup;
+
+storage_error:
+    perror("[ERROR] Safe storage");
+    lcd_print(lcd_fd, "STORAGE ERROR", "SAFE LOCKED");
+
 cleanup:
+    storage_close();
     /* 프로그램 종료 시 하드웨어 안전 정리 (부저 정지 및 LCD 화면 지우기) */
     if (buzzer_fd >= 0) {
         ioctl(buzzer_fd, BUZZER_STOP, 0);
         close(buzzer_fd);
     }
     if (lcd_fd >= 0) {
-        ioctl(lcd_fd, LCD_CLEAR, 0);
+        if (result == EXIT_SUCCESS)
+            ioctl(lcd_fd, LCD_CLEAR, 0);
         close(lcd_fd);
     }
     if (rotary_fd >= 0) {
         close(rotary_fd);
     }
 
-    return 0;
+    return result;
 }
