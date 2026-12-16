@@ -23,4 +23,7 @@
 #define LCD_LINE_LEN       16
 #define LCD_BUF_SIZE       34  /* 16자 * 2줄 + 개행/널문자 */
 
+/* 4. 전원 차단 악용 방어용 SQLite DB 파일 경로 */
+#define SAFE_DB_PATH       "./safe_vault.db"
+
 #endif /* COMMON_SAFE_H */

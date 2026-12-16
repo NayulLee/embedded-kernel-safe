@@ -24,6 +24,10 @@ main_app
 *.sqlite
 *.sqlite3
 
+# SQLite 정적 빌드용 외부 소스 파일
+app/sqlite3.c
+app/sqlite3.h
+
 # System / IDE
 .vscode/
 .DS_Store

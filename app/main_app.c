@@ -2,6 +2,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <sqlite3.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,14 +34,105 @@ static void signal_handler(int signo)
 }
 
 /* =========================================================================
- * 1. LCD 출력 헬퍼 함수
+ * 0. SQLite DB 헬퍼 함수 (전원 차단 시 비밀번호 및 오류 횟수 유지)
  * ========================================================================= */
 
 /*
- * 16x2 LCD에 두 줄 문자열을 출력하는 함수
- * - 0.1초마다 루프가 돌 때 같은 내용을 반복 write()하면 화면이 깜빡일 수 있으므로,
- *   직전에 출력한 문자열(prev_buf)과 다를 때만 커널 드라이버에 write()를 호출합니다.
+ * DB 파일을 열고 safe_state 테이블을 생성한 뒤, 이전 저장 상태를 읽어오는 함수
+ * - 반환값:
+ *    1 : 기존에 설정된 비밀번호와 오류 횟수를 DB에서 성공적으로 복구함
+ *    0 : 최초 실행이라 저장된 비밀번호가 없음 (STATE_SETUP 진입 필요)
+ *   -1 : DB 열기 또는 SQL 실행 실패
  */
+static int db_init_and_load(const char *db_path, sqlite3 **out_db,
+                            int saved_pw[], int *out_fail_count)
+{
+    sqlite3 *db = NULL;
+    sqlite3_stmt *stmt = NULL;
+    char *err_msg = NULL;
+    int rc;
+    int is_configured = 0;
+
+    const char *create_sql =
+        "CREATE TABLE IF NOT EXISTS safe_state ("
+        "  id INTEGER PRIMARY KEY CHECK (id = 1),"
+        "  is_configured INTEGER NOT NULL,"
+        "  pw0 INTEGER NOT NULL,"
+        "  pw1 INTEGER NOT NULL,"
+        "  pw2 INTEGER NOT NULL,"
+        "  fail_count INTEGER NOT NULL"
+        ");";
+
+    const char *select_sql =
+        "SELECT is_configured, pw0, pw1, pw2, fail_count "
+        "FROM safe_state WHERE id = 1;";
+
+    /* 1. DB 파일 열기 (파일이 없으면 자동 생성) */
+    rc = sqlite3_open(db_path, &db);
+    if (rc != SQLITE_OK) {
+        fprintf(stderr, "[ERROR] sqlite3_open failed: %s\n",
+                db ? sqlite3_errmsg(db) : "out of memory");
+        if (db)
+            sqlite3_close(db);
+        return -1;
+    }
+
+    /* 2. 상태 저장용 테이블이 없으면 생성 */
+    rc = sqlite3_exec(db, create_sql, NULL, NULL, &err_msg);
+    if (rc != SQLITE_OK) {
+        fprintf(stderr, "[ERROR] CREATE TABLE failed: %s\n", err_msg);
+        sqlite3_free(err_msg);
+        sqlite3_close(db);
+        return -1;
+    }
+
+    /* 3. 저장된 금고 상태(id = 1) 조회 */
+    rc = sqlite3_prepare_v2(db, select_sql, -1, &stmt, NULL);
+    if (rc != SQLITE_OK) {
+        fprintf(stderr, "[ERROR] sqlite3_prepare_v2 failed: %s\n", sqlite3_errmsg(db));
+        sqlite3_close(db);
+        return -1;
+    }
+
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        is_configured   = sqlite3_column_int(stmt, 0);
+        saved_pw[0]     = sqlite3_column_int(stmt, 1);
+        saved_pw[1]     = sqlite3_column_int(stmt, 2);
+        saved_pw[2]     = sqlite3_column_int(stmt, 3);
+        *out_fail_count = sqlite3_column_int(stmt, 4);
+    }
+
+    sqlite3_finalize(stmt);
+    *out_db = db;
+    return (is_configured == 1) ? 1 : 0;
+}
+
+/*
+ * 현재 비밀번호와 누적 오류 횟수를 DB에 즉시 덮어쓰기(저장)하는 함수
+ * - 호출 즉시 디스크 파일에 기록되므로 직후 전원이 차단되어도 값이 보존됩니다.
+ */
+static void db_save_state(sqlite3 *db, int is_configured,
+                          const int saved_pw[], int fail_count)
+{
+    char sql[256];
+    char *err_msg = NULL;
+
+    snprintf(sql, sizeof(sql),
+             "INSERT OR REPLACE INTO safe_state "
+             "(id, is_configured, pw0, pw1, pw2, fail_count) "
+             "VALUES (1, %d, %d, %d, %d, %d);",
+             is_configured, saved_pw[0], saved_pw[1], saved_pw[2], fail_count);
+
+    if (sqlite3_exec(db, sql, NULL, NULL, &err_msg) != SQLITE_OK) {
+        fprintf(stderr, "[ERROR] DB save failed: %s\n", err_msg);
+        sqlite3_free(err_msg);
+    }
+}
+
+/* =========================================================================
+ * 1. LCD 출력 헬퍼 함수
+ * ========================================================================= */
+
 static void lcd_print(int lcd_fd, const char *line1, const char *line2)
 {
     static char prev_buf[LCD_BUF_SIZE] = {0};
@@ -57,11 +149,6 @@ static void lcd_print(int lcd_fd, const char *line1, const char *line2)
     strcpy(prev_buf, buf);
 }
 
-/*
- * 현재 입력 단계(step: 0, 1, 2)에 맞춰 2번째 줄 비밀번호 문자열을 만드는 함수
- * - 이미 입력 완료된 앞 단계는 마스킹 아이콘(LCD_CH_DOT, '\x03') 2개로 가립니다.
- * - 예) 1단계: "PW: [12]_ __", 2단계: "PW: \x03\x03_[34]_", 3단계: "PW: \x03\x03_\x03\x03_[56]"
- */
 static void make_pw_line(int step, const int input_pw[], char *line2, size_t size)
 {
     if (step == 0) {
@@ -76,10 +163,9 @@ static void make_pw_line(int step, const int input_pw[], char *line2, size_t siz
 }
 
 /* =========================================================================
- * 2. 부저 사운드 헬퍼 함수 (단위 테스트 test_buzzer.c와 동일한 ioctl 제어)
+ * 2. 부저 사운드 헬퍼 함수
  * ========================================================================= */
 
-/* 비밀번호 설정 완료 및 잠금 해제 시 성공음: 짧은 3연속 비프음 (삐-삐-삐) */
 static void play_success_sound(int buzzer_fd)
 {
     int period = BUZZER_PERIOD_SUCCESS1_MS; /* 100ms 주기 */
@@ -93,7 +179,6 @@ static void play_success_sound(int buzzer_fd)
     }
 }
 
-/* 비밀번호 1~2회 불일치 시 실패 경고음: 짧은 2연속 비프음 (삐-삣) */
 static void play_fail_sound(int buzzer_fd)
 {
     int period = BUZZER_PERIOD_SUCCESS2_MS; /* 150ms 주기 */
@@ -117,6 +202,7 @@ int main(void)
     int rotary_fd = -1;
     int lcd_fd = -1;
     int buzzer_fd = -1;
+    sqlite3 *db = NULL;
 
     /* 금고 상태 및 비밀번호 관리 변수 */
     enum safe_state state = STATE_SETUP;
@@ -126,16 +212,16 @@ int main(void)
     int fail_count = 0;                       /* 연속 비밀번호 오류 횟수 (최대 3) */
 
     /* 시간 기반 화면 전환용 변수 */
-    int wrong_msg_ticks = 0;    /* 오입력 안내(1.5초 = 100ms * 15틱) 남은 카운터 */
-    time_t alarm_start_time = 0;/* 3회 오류 비상 경보 시작 시각 (초 단위) */
-    int siren_running = 0;      /* 비상 사이렌(5초간 울림) 현재 작동 여부 */
+    int wrong_msg_ticks = 0;     /* 오입력 안내(1.5초 = 100ms * 15틱) 남은 카운터 */
+    time_t alarm_start_time = 0; /* 3회 오류 비상 경보 시작 시각 (초 단위) */
+    int siren_running = 0;       /* 비상 사이렌(5초간 울림) 현재 작동 여부 */
 
     char line1[LCD_LINE_LEN + 1];
     char line2[LCD_LINE_LEN + 1];
     struct sigaction sa;
     struct pollfd pfd;
 
-    /* 1. 종료 시그널(Ctrl+C 등) 등록: poll()이 즉시 깨어나 정리 코드로 이동하도록 설정 */
+    /* 1. 종료 시그널(Ctrl+C 등) 등록 */
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = signal_handler;
     sigemptyset(&sa.sa_mask);
@@ -156,17 +242,34 @@ int main(void)
     ioctl(buzzer_fd, BUZZER_STOP, 0);
     ioctl(lcd_fd, LCD_CLEAR, 0);
 
+    /* 3. SQLite DB에서 이전 비밀번호 및 오류 횟수 복구 (전원 차단 악용 방어) */
+    int db_loaded = db_init_and_load(SAFE_DB_PATH, &db, saved_pw, &fail_count);
+    if (db_loaded < 0) {
+        goto cleanup;
+    } else if (db_loaded == 1) {
+        if (fail_count >= MAX_FAIL_COUNT) {
+            /* 3회 오류 경보 중 강제 재부팅된 경우 -> 즉시 비상 경보 재개 */
+            int alarm_period = BUZZER_PERIOD_ALARM_MS;
+            alarm_start_time = time(NULL);
+            siren_running = 1;
+            ioctl(buzzer_fd, BUZZER_SET_PATTERN, &alarm_period);
+            state = STATE_ALARM;
+        } else {
+            /* 기존 비밀번호 및 누적 오류 횟수(예: 2/3)를 유지한 채 잠금 상태 시작 */
+            state = STATE_LOCKED;
+        }
+    } else {
+        /* 최초 부팅인 경우 초기 비밀번호 설정 모드로 진입 */
+        state = STATE_SETUP;
+    }
+
     /* poll() 감시 대상에 로터리 인코더 파일 디스크립터 등록 */
     pfd.fd = rotary_fd;
     pfd.events = POLLIN;
 
-    /* 3. 메인 제어 루프 (100ms 고정 주기로 입력 감시 및 상태 갱신) */
+    /* 4. 메인 제어 루프 (100ms 고정 주기로 입력 감시 및 상태 갱신) */
     while (running) {
         pfd.revents = 0;
-        /*
-         * 로터리 회전/클릭이 발생하면 즉시 깨어나고,
-         * 아무 입력이 없으면 100ms(0.1초)마다 깨어나 타이머와 화면을 갱신합니다.
-         */
         int ret = poll(&pfd, 1, 100);
         if (ret < 0) {
             if (errno == EINTR)
@@ -176,7 +279,7 @@ int main(void)
         }
 
         /* -----------------------------------------------------------------
-         * [단계 A] 로터리 인코더 이벤트 읽기 (큐에 쌓인 이벤트를 모두 처리)
+         * [단계 A] 로터리 인코더 이벤트 읽기
          * ----------------------------------------------------------------- */
         int has_event = 0;
         int last_action = 0;
@@ -184,27 +287,21 @@ int main(void)
         if (ret > 0 && (pfd.revents & POLLIN)) {
             struct rotary_event ev;
             while (read(rotary_fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
-                /*
-                 * 비상 경보(STATE_ALARM) 중이거나 오입력 안내(wrong_msg_ticks > 0) 중에는
-                 * 다이얼을 돌려도 무시하되, 커널 버퍼에서 읽어서 비워주어야
-                 * 나중에 정상 상태로 돌아왔을 때 밀린 입력이 한꺼번에 처리되지 않습니다.
-                 */
                 if (state == STATE_ALARM || wrong_msg_ticks > 0)
                     continue;
 
                 has_event = 1;
                 last_action = ev.action;
 
-                /* 숫자 조절(회전)과 단계 확정(클릭)은 SETUP과 LOCKED 상태에서 공통 동작 (무음) */
                 if (state == STATE_SETUP || state == STATE_LOCKED) {
                     if (ev.action == ROTARY_CW) {
                         input_pw[step] = (input_pw[step] + 1) % 100;
                     } else if (ev.action == ROTARY_CCW) {
                         input_pw[step] = (input_pw[step] == 0) ? 99 : (input_pw[step] - 1);
                     } else if (ev.action == ROTARY_CLICK) {
-                        step++; /* 다음 자릿수 단계로 이동 (0 -> 1 -> 2 -> 3) */
+                        step++;
                         if (step >= PASSWORD_STEPS)
-                            break; /* 3단계 모두 확정되면 즉시 검증/저장으로 넘어감 */
+                            break;
                     }
                 }
             }
@@ -217,11 +314,13 @@ int main(void)
         /* [상태 1] 초기 비밀번호 설정 모드 */
         case STATE_SETUP:
             if (step >= PASSWORD_STEPS) {
-                /* 3단계 비밀번호 모두 확정 -> 저장 후 잠금 상태로 전환 */
                 memcpy(saved_pw, input_pw, sizeof(saved_pw));
                 memset(input_pw, 0, sizeof(input_pw));
                 step = 0;
                 fail_count = 0;
+
+                /* 새 비밀번호를 DB에 영구 저장 */
+                db_save_state(db, 1, saved_pw, fail_count);
 
                 play_success_sound(buzzer_fd);
                 state = STATE_LOCKED;
@@ -234,9 +333,8 @@ int main(void)
 
         /* [상태 2] 잠금 대기 및 비밀번호 입력 모드 */
         case STATE_LOCKED:
-            /* 1~2회 오입력 후 1.5초(15틱) 동안 경고 문구 표시 중일 때 */
             if (wrong_msg_ticks > 0) {
-                if (ret == 0) /* 100ms 타임아웃이 지날 때마다 카운트 감소 */
+                if (ret == 0)
                     wrong_msg_ticks--;
 
                 snprintf(line1, sizeof(line1), "WRONG PASSWORD!");
@@ -245,37 +343,35 @@ int main(void)
                 break;
             }
 
-            /* 3단계 입력이 모두 완료되었을 때 비밀번호 검증 */
             if (step >= PASSWORD_STEPS) {
                 if (memcmp(input_pw, saved_pw, sizeof(saved_pw)) == 0) {
-                    /* 비밀번호 일치 -> 잠금 해제 상태로 전환 */
+                    /* 비밀번호 일치 -> 오류 횟수 0으로 초기화 후 DB 갱신 */
                     memset(input_pw, 0, sizeof(input_pw));
                     step = 0;
                     fail_count = 0;
+                    db_save_state(db, 1, saved_pw, fail_count);
 
                     play_success_sound(buzzer_fd);
                     state = STATE_UNLOCKED;
                 } else {
-                    /* 비밀번호 불일치 -> 오류 횟수 증가 */
+                    /* 비밀번호 불일치 -> 증가한 오류 횟수를 DB에 즉시 기록 */
                     memset(input_pw, 0, sizeof(input_pw));
                     step = 0;
                     fail_count++;
+                    db_save_state(db, 1, saved_pw, fail_count);
 
                     if (fail_count >= MAX_FAIL_COUNT) {
-                        /* 3회 연속 오류 -> 비상 경보(STATE_ALARM) 진입 및 200ms 사이렌 시작 */
                         int alarm_period = BUZZER_PERIOD_ALARM_MS;
                         alarm_start_time = time(NULL);
                         siren_running = 1;
                         ioctl(buzzer_fd, BUZZER_SET_PATTERN, &alarm_period);
                         state = STATE_ALARM;
                     } else {
-                        /* 1~2회 오류 -> 실패 경고음(삐-삣) 후 1.5초간 안내 문구 표시 */
                         play_fail_sound(buzzer_fd);
-                        wrong_msg_ticks = 15; /* 100ms * 15 = 1.5초 */
+                        wrong_msg_ticks = 15;
                     }
                 }
             } else {
-                /* 평소 잠금 대기 화면 표시 */
                 snprintf(line1, sizeof(line1), "%c LOCKED  (%d/%d)",
                          LCD_CH_LOCK, fail_count, MAX_FAIL_COUNT);
                 make_pw_line(step, input_pw, line2, sizeof(line2));
@@ -291,12 +387,10 @@ int main(void)
 
             if (has_event) {
                 if (last_action == ROTARY_CW) {
-                    /* 시계 방향 회전 -> 즉시 다시 잠금 */
                     memset(input_pw, 0, sizeof(input_pw));
                     step = 0;
                     state = STATE_LOCKED;
                 } else if (last_action == ROTARY_CCW) {
-                    /* 반시계 방향 회전 -> 새 비밀번호 설정 모드로 이동 */
                     memset(input_pw, 0, sizeof(input_pw));
                     step = 0;
                     state = STATE_SETUP;
@@ -308,15 +402,15 @@ int main(void)
         case STATE_ALARM: {
             int elapsed = (int)(time(NULL) - alarm_start_time);
 
-            /* 1) 5초 경과 시 비상 사이렌만 먼저 정지 (커널 hrtimer 종료) */
             if (siren_running && elapsed >= 5) {
                 ioctl(buzzer_fd, BUZZER_STOP, 0);
                 siren_running = 0;
             }
 
-            /* 2) 총 10초 경과 시 오류 횟수 초기화 후 잠금 대기 상태로 자동 복귀 */
             if (elapsed >= 10) {
+                /* 10초 패널티 완료 후에만 오류 횟수를 0으로 초기화하여 DB 저장 */
                 fail_count = 0;
+                db_save_state(db, 1, saved_pw, fail_count);
                 memset(input_pw, 0, sizeof(input_pw));
                 step = 0;
                 state = STATE_LOCKED;
@@ -332,7 +426,9 @@ int main(void)
     }
 
 cleanup:
-    /* 프로그램 종료 시 하드웨어 안전 정리 (부저 정지 및 LCD 화면 지우기) */
+    if (db != NULL) {
+        sqlite3_close(db);
+    }
     if (buzzer_fd >= 0) {
         ioctl(buzzer_fd, BUZZER_STOP, 0);
         close(buzzer_fd);
