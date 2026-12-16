@@ -102,7 +102,7 @@ static void build_frame(const u8 *in, size_t n, u8 *frame)
 
     for (i = 0; i < n && pos < LCD_SIZE; i++) {
         if (in[i] == '\n') {
-            if (pos < LCD_COLS)
+            if (pos <= LCD_COLS)
                 pos = LCD_COLS;
             else
                 break;
