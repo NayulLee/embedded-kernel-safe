@@ -77,9 +77,13 @@ static long buzzer_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
         spin_lock_irqsave(&buzzer_lock, flags);
         if (pattern_ms > 0) {
             toggle_period_ns = ms_to_ktime(pattern_ms);
-            if (!hrtimer_is_queued(&buzzer_timer)) {
-                hrtimer_start(&buzzer_timer, toggle_period_ns, HRTIMER_MODE_REL);
-            }
+
+            /* [수정] 호출 즉시 부저 ON 상태로 시작 */
+            buzzer_state = 1;
+            if (gpset0)
+                *gpset0 = (1 << BUZZER_GPIO_PIN);
+
+            hrtimer_start(&buzzer_timer, toggle_period_ns, HRTIMER_MODE_REL);
         } else {
             toggle_period_ns = 0;
             buzzer_state = 0;
