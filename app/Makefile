@@ -6,7 +6,7 @@ CFLAGS = -Wall -I../include
 LDFLAGS = -static
 
 TARGET = main_app
-SRC = main_app.c
+SRC = main_app.c storage.c
 OBJ = $(SRC:.c=.o)
 
 all: $(TARGET)
@@ -14,7 +14,7 @@ all: $(TARGET)
 $(TARGET): $(OBJ)
 	$(CC) $(LDFLAGS) -o $(TARGET) $(OBJ)
 
-%.o: %.c ../include/common_safe.h
+%.o: %.c storage.h ../include/common_safe.h
 	$(CC) $(CFLAGS) -o $@ -c $<
 
 clean:
